@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Football Predictions</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body>
+  <main class="shell">
+    <header class="hero">
+      <p class="eyebrow">Match intelligence</p>
+      <h1>Football predictions</h1>
+      <p>Choose a competition and fixture to generate a statistical estimate from the current season.</p>
+    </header>
+
+    <nav class="tabs" aria-label="Application sections">
+      <button class="tab-button active" type="button" data-tab="predictions">Match predictions</button>
+      <button class="tab-button" type="button" data-tab="visualisation">Data visualisation</button>
+    </nav>
+
+    <div id="predictions-tab" class="tab-content active">
+    <section class="panel" aria-labelledby="fixture-heading">
+      <div class="section-heading">
+        <div>
+          <p class="step">01 / Fixture</p>
+          <h2 id="fixture-heading">Build your match</h2>
+        </div>
+        <span id="status" class="status" aria-live="polite">Loading teams...</span>
+      </div>
+
+      <form id="prediction-form">
+        <div class="field-grid">
+          <label>
+            Competition
+            <select id="competition" name="competition">
+              {% for code, name in competitions.items() %}
+                <option value="{{ code }}" {% if code == default_competition %}selected{% endif %}>{{ name }}</option>
+              {% endfor %}
+            </select>
+          </label>
+
+          <div class="season-note">Current season <strong>{{ current_season[:2] }}/{{ current_season[2:] }}</strong></div>
+        </div>
+
+        <div class="fixture-grid">
+          <label>
+            Home team
+            <select id="home-team" name="home_team" required></select>
+          </label>
+          <div class="versus" aria-hidden="true">VS</div>
+          <label>
+            Away team
+            <select id="away-team" name="away_team" required></select>
+          </label>
+        </div>
+
+        <button id="predict-button" type="submit">Predict match</button>
+      </form>
+    </section>
+
+    <section id="result" class="panel result hidden" aria-live="polite">
+      <div class="section-heading">
+        <div>
+          <p class="step">02 / Prediction</p>
+          <h2 id="result-title">Match forecast</h2>
+        </div>
+        <p class="score" id="score"></p>
+      </div>
+
+      <div class="probability-grid">
+        <article><p id="home-name">Home</p><strong id="home-win">-</strong><span id="home-odds"></span></article>
+        <article><p>Draw</p><strong id="draw">-</strong><span id="draw-odds"></span></article>
+        <article><p id="away-name">Away</p><strong id="away-win">-</strong><span id="away-odds"></span></article>
+      </div>
+
+      <div class="stats-grid">
+        <article><p>Shots</p><strong id="shots">-</strong></article>
+        <article><p>Shots on target</p><strong id="shots-target">-</strong></article>
+        <article><p>Corners</p><strong id="corners">-</strong></article>
+      </div>
+    </section>
+    </div>
+
+    <div id="visualisation-tab" class="tab-content">
+      <section class="panel">
+        <div class="section-heading">
+          <div>
+            <p class="step">Team analysis</p>
+            <h2>Performance visualisation</h2>
+          </div>
+          <span id="visualisation-status" class="status">Choose a team</span>
+        </div>
+
+        <div class="visualisation-controls">
+          <label>
+            Team
+            <select id="visualisation-team"></select>
+          </label>
+          <label>
+            Metric
+            <select id="visualisation-metric">
+              <option value="goals">Goals scored and conceded</option>
+              <option value="shots">Shots and shots conceded</option>
+              <option value="target">Shots on target</option>
+              <option value="corners">Corners</option>
+              <option value="cards">Yellow and red cards</option>
+            </select>
+          </label>
+        </div>
+
+        <div id="visualisation-empty" class="empty-state">
+          Select a team to explore its season data.
+        </div>
+
+        <div id="visualisation-content" class="hidden">
+          <div class="summary-grid" id="team-summary"></div>
+
+          <section class="chart-panel">
+            <div class="chart-heading">
+              <div>
+                <p class="chart-kicker">Match-by-match</p>
+                <h3 id="chart-title">Goals scored and conceded</h3>
+              </div>
+              <div id="chart-legend" class="chart-legend"></div>
+            </div>
+            <svg id="team-chart" class="team-chart" role="img" aria-label="Team performance chart"></svg>
+          </section>
+
+          <section class="chart-panel result-chart-panel">
+            <div class="chart-heading">
+              <div>
+                <p class="chart-kicker">Season breakdown</p>
+                <h3>Results</h3>
+              </div>
+            </div>
+            <div class="result-breakdown">
+              <div id="result-donut" class="result-donut" aria-label="Win draw loss breakdown"></div>
+              <div id="result-legend" class="result-legend"></div>
+            </div>
+          </section>
+
+          <section class="chart-panel">
+            <div class="chart-heading">
+              <div>
+                <p class="chart-kicker">Recent form</p>
+                <h3>Last 10 matches</h3>
+              </div>
+            </div>
+            <div id="form-list" class="form-list"></div>
+          </section>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

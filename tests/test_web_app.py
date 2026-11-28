@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date, datetime, timedelta, timezone
 import unittest
 from unittest.mock import patch
 
@@ -136,6 +137,18 @@ class WebAppTests(unittest.TestCase):
         self.assertIn(b"Current season", response.data)
         self.assertIn(b"26/27", response.data)
         self.assertIn(b"Model performance", response.data)
+        self.assertIn(b'id="home-tab" class="tab-content active"', response.data)
+        menu_start = response.data.index(b'id="app-menu"')
+        menu_end = response.data.index(b"</nav>", menu_start)
+        menu = response.data[menu_start:menu_end]
+        menu_items = [
+            b">Quick view<",
+            b">Match predictions<",
+            b">Data visualisation<",
+            b">Model performance<",
+        ]
+        positions = [menu.index(item) for item in menu_items]
+        self.assertEqual(positions, sorted(positions))
         self.assertNotIn(b'name="season"', response.data)
 
     def test_prediction_rejects_same_team(self) -> None:
@@ -178,6 +191,83 @@ class WebAppTests(unittest.TestCase):
         self.assertEqual(fixture["away_team"], "Chelsea")
         self.assertTrue(fixture["prediction_available"])
         self.assertTrue(fixture["home_logo"].startswith("https://a.espncdn.com/"))
+
+    def test_quick_view_returns_today_and_tomorrow_predictions(self) -> None:
+        today = datetime.now(timezone.utc).date()
+        tomorrow = today + timedelta(days=1)
+        day_after_tomorrow = today + timedelta(days=2)
+        fixed_now = datetime.combine(
+            today,
+            datetime.min.time(),
+            tzinfo=timezone.utc,
+        ).replace(hour=12)
+
+        class FixedDateTime(datetime):
+            @classmethod
+            def now(cls, tz: timezone | None = None) -> datetime:
+                if tz is None:
+                    return fixed_now.replace(tzinfo=None)
+                return fixed_now.astimezone(tz)
+
+        def fixture(
+            identifier: str,
+            kickoff_date: date,
+        ) -> dict[str, str]:
+            return {
+                "id": identifier,
+                "kickoff": f"{kickoff_date.isoformat()}T18:00:00+00:00",
+                "home_name": "Arsenal",
+                "home_short_name": "Arsenal",
+                "home_logo": "https://a.espncdn.com/i/teamlogos/soccer/500/359.png",
+                "away_name": "Chelsea",
+                "away_short_name": "Chelsea",
+                "away_logo": "https://a.espncdn.com/i/teamlogos/soccer/500/363.png",
+            }
+
+        schedule = (
+            fixture("today", today),
+            fixture("tomorrow", tomorrow),
+            fixture("later", day_after_tomorrow),
+        )
+        with (
+            patch.object(web_app, "datetime", FixedDateTime),
+            patch.object(web_app, "current_season_code", return_value="2627"),
+            patch.object(web_app, "load_competition", return_value=self.source),
+            patch.object(
+                web_app,
+                "load_model_parameters",
+                return_value=ModelParameters(),
+            ),
+            patch.object(
+                web_app,
+                "load_fixtures",
+                side_effect=lambda code, season: schedule if code == "E0" else (),
+            ),
+            web_app.app.test_client() as client,
+        ):
+            response = client.get(
+                f"/api/quick-view?today={today.isoformat()}&utc_offset_minutes=0"
+            )
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        self.assertEqual(
+            [match["kickoff"][:10] for match in payload["matches"]],
+            [today.isoformat(), tomorrow.isoformat()],
+        )
+        self.assertTrue(payload["matches"][0]["prediction_available"])
+        self.assertAlmostEqual(
+            sum(
+                payload["matches"][0][key]
+                for key in (
+                    "home_win_probability",
+                    "draw_probability",
+                    "away_win_probability",
+                )
+            ),
+            100.0,
+            places=1,
+        )
 
     def test_team_visualisation_endpoint(self) -> None:
         with patch.object(web_app, "load_competition", return_value=self.source):

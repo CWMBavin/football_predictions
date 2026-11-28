@@ -3,8 +3,17 @@ const form = document.querySelector("#prediction-form");
 const button = document.querySelector("#predict-button");
 const status = document.querySelector("#status");
 const result = document.querySelector("#result");
+const menuToggle = document.querySelector("#menu-toggle");
+const appMenu = document.querySelector("#app-menu");
 const fixtureSelect = document.querySelector("#fixture-select");
 const fixturePreview = document.querySelector("#fixture-preview");
+const quickViewStatus = document.querySelector("#quick-view-status");
+const quickViewContent = document.querySelector("#quick-view-content");
+const quickViewEmpty = document.querySelector("#quick-view-empty");
+const quickViewToday = document.querySelector("#quick-view-today");
+const quickViewTomorrow = document.querySelector("#quick-view-tomorrow");
+const quickViewTodayHeading = document.querySelector("#quick-view-today-heading");
+const quickViewTomorrowHeading = document.querySelector("#quick-view-tomorrow-heading");
 const visualisationTeam = document.querySelector("#visualisation-team");
 const visualisationCompetition = document.querySelector("#visualisation-competition");
 const visualisationMetric = document.querySelector("#visualisation-metric");
@@ -22,6 +31,7 @@ const accuracyChart = document.querySelector("#accuracy-chart");
 let visualisationData = null;
 let fixturesById = new Map();
 let performanceRequestId = 0;
+let quickViewRequestId = 0;
 const modelPerformanceCache = new Map();
 
 async function loadFixtures() {
@@ -71,6 +81,118 @@ async function loadFixtures() {
     status.textContent = error.message;
     status.classList.add("error");
   }
+}
+
+async function loadQuickView() {
+  const requestId = ++quickViewRequestId;
+  const today = new Date();
+  quickViewStatus.textContent = "Loading today’s and tomorrow’s fixtures...";
+  quickViewStatus.classList.remove("error");
+  quickViewContent.classList.add("hidden");
+  quickViewEmpty.classList.remove("hidden");
+  quickViewEmpty.textContent = "Loading current fixture schedules and predictions...";
+
+  try {
+    const response = await fetch(
+      `/api/quick-view?today=${localDateKey(today)}&utc_offset_minutes=${today.getTimezoneOffset()}`
+    );
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error);
+    if (requestId !== quickViewRequestId) return;
+
+    const tomorrow = new Date(today);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    quickViewTodayHeading.textContent =
+      `Today · ${new Intl.DateTimeFormat(undefined, { weekday: "long", month: "short", day: "numeric" }).format(today)}`;
+    quickViewTomorrowHeading.textContent =
+      `Tomorrow · ${new Intl.DateTimeFormat(undefined, { weekday: "long", month: "short", day: "numeric" }).format(tomorrow)}`;
+
+    const todayMatches = [];
+    const tomorrowMatches = [];
+    for (const match of payload.matches) {
+      const matchDate = localDateKey(new Date(match.kickoff));
+      if (matchDate === payload.today) todayMatches.push(match);
+      if (matchDate === payload.tomorrow) tomorrowMatches.push(match);
+    }
+
+    const totalMatches = todayMatches.length + tomorrowMatches.length;
+    quickViewStatus.textContent = totalMatches
+      ? `${totalMatches} matches · ${payload.season.slice(0, 2)}/${payload.season.slice(2)}`
+      : "No scheduled matches today or tomorrow";
+    if (!totalMatches) {
+      quickViewEmpty.textContent = "No upcoming matches are scheduled for today or tomorrow.";
+      return;
+    }
+
+    quickViewToday.innerHTML = renderQuickViewMatches(todayMatches);
+    quickViewTomorrow.innerHTML = renderQuickViewMatches(tomorrowMatches);
+    quickViewEmpty.classList.add("hidden");
+    quickViewContent.classList.remove("hidden");
+  } catch (error) {
+    if (requestId !== quickViewRequestId) return;
+    quickViewStatus.textContent = error.message;
+    quickViewStatus.classList.add("error");
+    quickViewEmpty.textContent = "Today’s and tomorrow’s fixtures could not be loaded.";
+  }
+}
+
+function localDateKey(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  return [
+    date.getFullYear(),
+    String(date.getMonth() + 1).padStart(2, "0"),
+    String(date.getDate()).padStart(2, "0")
+  ].join("-");
+}
+
+function renderQuickViewMatches(matches) {
+  if (!matches.length) {
+    return '<p class="quick-view-no-matches">No upcoming matches scheduled.</p>';
+  }
+
+  return matches.map(match => {
+    const kickoff = new Date(match.kickoff);
+    const teams = `
+      <div class="quick-view-team">
+        ${match.home_logo ? `<img src="${escapeHtml(match.home_logo)}" alt="" loading="lazy">` : ""}
+        <strong>${escapeHtml(match.home_team)}</strong>
+      </div>
+      <span class="quick-view-versus">vs</span>
+      <div class="quick-view-team quick-view-team-away">
+        <strong>${escapeHtml(match.away_team)}</strong>
+        ${match.away_logo ? `<img src="${escapeHtml(match.away_logo)}" alt="" loading="lazy">` : ""}
+      </div>
+    `;
+    const probabilities = match.prediction_available
+      ? [
+          ["Home win", match.home_win_probability],
+          ["Draw", match.draw_probability],
+          ["Away win", match.away_win_probability]
+        ].map(([label, probability]) => {
+          const chance = Number(probability);
+          const hue = Math.round(Math.max(0, Math.min(100, chance)) * 1.2);
+          return `
+            <div class="quick-view-probability" style="--chance-hue: ${hue}">
+              <span>${label}</span>
+              <strong>${chance.toFixed(1)}%</strong>
+            </div>
+          `;
+        }).join("")
+      : '<p class="quick-view-unavailable">Model prediction unavailable for these teams.</p>';
+
+    return `
+      <article class="quick-view-match">
+        <div class="quick-view-match-meta">
+          <span>${escapeHtml(match.competition)}</span>
+          <time datetime="${escapeHtml(match.kickoff)}">
+            ${new Intl.DateTimeFormat(undefined, { timeStyle: "short" }).format(kickoff)}
+          </time>
+        </div>
+        <div class="quick-view-teams">${teams}</div>
+        <div class="quick-view-probabilities">${probabilities}</div>
+      </article>
+    `;
+  }).join("");
 }
 
 function showSelectedFixture() {
@@ -181,14 +303,59 @@ form.addEventListener("submit", async event => {
 loadFixtures();
 loadVisualisationTeams();
 
-document.querySelectorAll(".tab-button").forEach(tab => {
-  tab.addEventListener("click", () => {
-    document.querySelectorAll(".tab-button").forEach(button => button.classList.remove("active"));
-    document.querySelectorAll(".tab-content").forEach(content => content.classList.remove("active"));
-    tab.classList.add("active");
-    document.querySelector(`#${tab.dataset.tab}-tab`).classList.add("active");
-    if (tab.dataset.tab === "performance") loadModelPerformance();
+function setAppMenuOpen(isOpen) {
+  appMenu.hidden = !isOpen;
+  menuToggle.setAttribute("aria-expanded", String(isOpen));
+  menuToggle.setAttribute(
+    "aria-label",
+    isOpen ? "Close navigation menu" : "Open navigation menu"
+  );
+}
+
+function selectView(viewName) {
+  const view = document.querySelector(`#${viewName}-tab`);
+  if (!view) throw new Error(`Unknown application view: ${viewName}`);
+
+  const menuWasOpen = !appMenu.hidden;
+  document.querySelectorAll(".tab-content").forEach(content => {
+    content.classList.remove("active");
   });
+  view.classList.add("active");
+  setAppMenuOpen(false);
+  if (menuWasOpen) menuToggle.focus();
+
+  if (viewName === "quick-view") loadQuickView();
+  if (viewName === "performance") loadModelPerformance();
+}
+
+menuToggle.addEventListener("click", () => {
+  const opening = appMenu.hidden;
+  setAppMenuOpen(opening);
+  if (opening) {
+    const firstItem = appMenu.querySelector("button");
+    if (firstItem) firstItem.focus();
+  }
+});
+
+document.querySelectorAll("[data-tab]").forEach(control => {
+  control.addEventListener("click", () => selectView(control.dataset.tab));
+});
+
+document.addEventListener("click", event => {
+  if (
+    !appMenu.hidden
+    && !appMenu.contains(event.target)
+    && !menuToggle.contains(event.target)
+  ) {
+    setAppMenuOpen(false);
+  }
+});
+
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !appMenu.hidden) {
+    setAppMenuOpen(false);
+    menuToggle.focus();
+  }
 });
 
 visualisationCompetition.addEventListener("change", loadVisualisationTeams);

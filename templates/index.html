@@ -8,19 +8,57 @@
 </head>
 <body>
   <main class="shell">
-    <header class="hero">
-      <p class="eyebrow">Match intelligence</p>
-      <h1>Football predictions</h1>
-      <p>Choose a competition and fixture to generate a statistical estimate from the current season.</p>
+    <header class="app-header">
+      <button class="brand-home" type="button" data-tab="home" aria-label="Go to homepage">
+        <span class="brand-mark" aria-hidden="true">FP</span>
+        <span>Football predictions</span>
+      </button>
+      <button id="menu-toggle" class="menu-toggle" type="button" aria-label="Open navigation menu" aria-expanded="false" aria-controls="app-menu">
+        <span></span>
+        <span></span>
+        <span></span>
+      </button>
+      <nav id="app-menu" class="app-menu" aria-label="Main navigation" hidden>
+        <button class="menu-item" type="button" data-tab="quick-view">Quick view</button>
+        <button class="menu-item" type="button" data-tab="predictions">Match predictions</button>
+        <button class="menu-item" type="button" data-tab="visualisation">Data visualisation</button>
+        <button class="menu-item" type="button" data-tab="performance">Model performance</button>
+      </nav>
     </header>
 
-    <nav class="tabs" aria-label="Application sections">
-      <button class="tab-button active" type="button" data-tab="predictions">Match predictions</button>
-      <button class="tab-button" type="button" data-tab="visualisation">Data visualisation</button>
-      <button class="tab-button" type="button" data-tab="performance">Model performance</button>
-    </nav>
+    <section id="home-tab" class="tab-content active" aria-labelledby="home-heading">
+      <div class="home-intro panel">
+        <p class="step">Match intelligence · {{ current_season[:2] }}/{{ current_season[2:] }}</p>
+        <h1 id="home-heading">Football predictions, at a glance.</h1>
+        <p>Explore today’s fixtures, build a match forecast, and review team and model performance using current-season data.</p>
+        <button class="home-primary" type="button" data-tab="quick-view">See today’s and tomorrow’s matches</button>
+      </div>
 
-    <div id="predictions-tab" class="tab-content active">
+      <section class="home-links" aria-label="Explore the app">
+        <button class="home-feature" type="button" data-tab="quick-view">
+          <span class="home-feature-index">01</span>
+          <strong>Quick view</strong>
+          <span>See today’s and tomorrow’s fixtures with model probabilities.</span>
+        </button>
+        <button class="home-feature" type="button" data-tab="predictions">
+          <span class="home-feature-index">02</span>
+          <strong>Match predictions</strong>
+          <span>Choose a fixture and explore its detailed forecast.</span>
+        </button>
+        <button class="home-feature" type="button" data-tab="visualisation">
+          <span class="home-feature-index">03</span>
+          <strong>Data visualisation</strong>
+          <span>Review a team’s current-season results and statistics.</span>
+        </button>
+        <button class="home-feature" type="button" data-tab="performance">
+          <span class="home-feature-index">04</span>
+          <strong>Model performance</strong>
+          <span>Review walk-forward accuracy and weekly results.</span>
+        </button>
+      </section>
+    </section>
+
+    <div id="predictions-tab" class="tab-content">
     <section class="panel" aria-labelledby="fixture-heading">
       <div class="section-heading">
         <div>
@@ -90,6 +128,41 @@
         <article><p>Corners</p><strong id="corners">-</strong></article>
       </div>
     </section>
+    </div>
+
+    <div id="quick-view-tab" class="tab-content">
+      <section class="panel" aria-labelledby="quick-view-heading">
+        <div class="section-heading">
+          <div>
+            <p class="step">Fixtures at a glance</p>
+            <h2 id="quick-view-heading">Today and tomorrow</h2>
+          </div>
+          <span id="quick-view-status" class="status" aria-live="polite">Open this tab to load fixtures</span>
+        </div>
+
+        <p class="quick-view-note">
+          Outcome percentages are the model’s estimated home win, draw, and away win chances.
+          Colour moves from red for lower chances to green for higher chances.
+        </p>
+        <div class="quick-view-legend" aria-label="Probability colour scale">
+          <span>Lower chance</span>
+          <i></i>
+          <span>Higher chance</span>
+        </div>
+        <div id="quick-view-empty" class="empty-state">
+          Open this tab to see scheduled matches and their model probabilities.
+        </div>
+        <div id="quick-view-content" class="quick-view-content hidden">
+          <section class="quick-view-day" aria-labelledby="quick-view-today-heading">
+            <h3 id="quick-view-today-heading">Today</h3>
+            <div id="quick-view-today" class="quick-view-matches"></div>
+          </section>
+          <section class="quick-view-day" aria-labelledby="quick-view-tomorrow-heading">
+            <h3 id="quick-view-tomorrow-heading">Tomorrow</h3>
+            <div id="quick-view-tomorrow" class="quick-view-matches"></div>
+          </section>
+        </div>
+      </section>
     </div>
 
     <div id="visualisation-tab" class="tab-content">

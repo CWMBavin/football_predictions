@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 
 import pandas as pd
@@ -237,6 +237,107 @@ def fixtures():
             fixtures=match_options,
             season=current_season_code(),
             source="ESPN",
+        )
+    except (RuntimeError, ValueError) as exc:
+        return jsonify(error=str(exc)), 502
+
+
+@app.get("/api/quick-view")
+def quick_view():
+    today_text = request.args.get("today")
+    offset_text = request.args.get("utc_offset_minutes", "0")
+    try:
+        today = (
+            date.fromisoformat(today_text)
+            if today_text
+            else datetime.now().astimezone().date()
+        )
+        utc_offset_minutes = int(offset_text)
+    except ValueError:
+        return jsonify(error="Invalid local date or timezone offset."), 400
+
+    if not -840 <= utc_offset_minutes <= 840:
+        return jsonify(error="Timezone offset is outside the valid range."), 400
+
+    try:
+        local_timezone = timezone(timedelta(minutes=-utc_offset_minutes))
+        window_start = datetime.combine(
+            today,
+            datetime.min.time(),
+            tzinfo=local_timezone,
+        )
+        window_end = datetime.combine(
+            today + timedelta(days=2),
+            datetime.min.time(),
+            tzinfo=local_timezone,
+        )
+    except OverflowError:
+        return jsonify(error="The requested date is outside the supported range."), 400
+
+    season = current_season_code()
+    matches = []
+
+    try:
+        now = datetime.now(timezone.utc)
+        for competition_code, competition_name in COMPETITIONS.items():
+            schedule = load_fixtures(competition_code, season)
+            daily_fixtures = []
+            for fixture in schedule:
+                kickoff = datetime.fromisoformat(
+                    fixture["kickoff"].replace("Z", "+00:00")
+                )
+                if now <= kickoff and window_start <= kickoff < window_end:
+                    daily_fixtures.append((fixture, kickoff))
+
+            if not daily_fixtures:
+                continue
+
+            source = load_competition(competition_code)
+            teams = set(source.team_names())
+            parameters = load_model_parameters(competition_code, season)
+            for fixture, kickoff in daily_fixtures:
+                home_team = _resolve_data_team(
+                    fixture["home_name"],
+                    fixture["home_short_name"],
+                    teams,
+                )
+                away_team = _resolve_data_team(
+                    fixture["away_name"],
+                    fixture["away_short_name"],
+                    teams,
+                )
+                match = {
+                    "competition": competition_name,
+                    "competition_code": competition_code,
+                    "kickoff": kickoff.isoformat(),
+                    "home_team": home_team or fixture["home_name"],
+                    "away_team": away_team or fixture["away_name"],
+                    "home_logo": fixture["home_logo"],
+                    "away_logo": fixture["away_logo"],
+                    "prediction_available": bool(
+                        home_team and away_team and home_team != away_team
+                    ),
+                }
+                if match["prediction_available"]:
+                    prediction = predict_match(
+                        source,
+                        home_team,
+                        away_team,
+                        parameters,
+                    )
+                    match.update(
+                        home_win_probability=prediction.home_win_probability,
+                        draw_probability=prediction.draw_probability,
+                        away_win_probability=prediction.away_win_probability,
+                    )
+                matches.append(match)
+
+        matches.sort(key=lambda match: match["kickoff"])
+        return jsonify(
+            today=today.isoformat(),
+            tomorrow=(today + timedelta(days=1)).isoformat(),
+            season=season,
+            matches=matches,
         )
     except (RuntimeError, ValueError) as exc:
         return jsonify(error=str(exc)), 502

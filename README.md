@@ -35,10 +35,12 @@ then choose **Predict match**. The app automatically uses the current season.
 
 ### Web app features
 
+- Homepage with corner hamburger navigation to all application sections
 - Competition dropdown for the Premier League, Championship, League One, and League Two
 - Current season selected automatically (no season picker)
 - Upcoming fixture dropdown with kickoff time and team badges
 - Fixture schedules and logos from ESPN; prediction statistics from football-data.co.uk
+- Quick view of today’s and tomorrow’s fixtures with colour-coded outcome probabilities
 - Independent league and team selectors in the visualisation tab
 - Model performance tab with an accuracy-over-time chart, week-by-week results, log loss,
   goal error, and match details

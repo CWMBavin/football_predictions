@@ -6,7 +6,7 @@ from unittest.mock import patch
 import pandas as pd
 
 from football_predictions import FootballData, MatchPrediction, predict_match
-from football_predictions.data import current_season_code
+from football_predictions.data import current_season_code, parse_match_dates
 
 
 class MatchPredictionTests(unittest.TestCase):
@@ -60,6 +60,15 @@ class MatchPredictionTests(unittest.TestCase):
         with patch("football_predictions.data.datetime") as date_mock:
             date_mock.now.return_value = datetime(2026, 11, 28)
             self.assertEqual(current_season_code(), "2627")
+
+    def test_match_dates_parse_iso_and_football_data_formats(self) -> None:
+        parsed = parse_match_dates(
+            pd.Series(["2026-08-03", "03/08/2026", None])
+        )
+
+        self.assertEqual(parsed.iloc[0].strftime("%Y-%m-%d"), "2026-08-03")
+        self.assertEqual(parsed.iloc[1].strftime("%Y-%m-%d"), "2026-08-03")
+        self.assertTrue(pd.isna(parsed.iloc[2]))
 
     def test_data_download_uses_the_current_season(self) -> None:
         with (

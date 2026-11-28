@@ -1,54 +1,131 @@
 const competition = document.querySelector("#competition");
-const homeTeam = document.querySelector("#home-team");
-const awayTeam = document.querySelector("#away-team");
 const form = document.querySelector("#prediction-form");
 const button = document.querySelector("#predict-button");
 const status = document.querySelector("#status");
 const result = document.querySelector("#result");
+const fixtureSelect = document.querySelector("#fixture-select");
+const fixturePreview = document.querySelector("#fixture-preview");
 const visualisationTeam = document.querySelector("#visualisation-team");
+const visualisationCompetition = document.querySelector("#visualisation-competition");
 const visualisationMetric = document.querySelector("#visualisation-metric");
 const visualisationStatus = document.querySelector("#visualisation-status");
 const visualisationContent = document.querySelector("#visualisation-content");
 const visualisationEmpty = document.querySelector("#visualisation-empty");
+const performanceCompetition = document.querySelector("#performance-competition");
+const performanceStatus = document.querySelector("#performance-status");
+const performanceContent = document.querySelector("#performance-content");
+const performanceEmpty = document.querySelector("#performance-empty");
+const performanceSummary = document.querySelector("#performance-summary");
+const performanceWeeks = document.querySelector("#performance-weeks");
+const performanceMethod = document.querySelector("#performance-method");
+const accuracyChart = document.querySelector("#accuracy-chart");
 let visualisationData = null;
+let fixturesById = new Map();
+let performanceRequestId = 0;
+const modelPerformanceCache = new Map();
 
-async function loadTeams() {
-  status.textContent = "Loading teams...";
+async function loadFixtures() {
+  status.textContent = "Loading fixtures...";
   status.classList.remove("error");
-  homeTeam.disabled = true;
-  awayTeam.disabled = true;
+  fixtureSelect.disabled = true;
+  fixtureSelect.innerHTML = "";
+  fixturesById = new Map();
+  fixturePreview.classList.add("hidden");
 
   try {
     const response = await fetch(
-      `/api/teams?competition=${encodeURIComponent(competition.value)}`
+      `/api/fixtures?competition=${encodeURIComponent(competition.value)}`
     );
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error);
 
-    const teams = payload.teams;
-    homeTeam.innerHTML = teams.map(team => `<option value="${team}">${team}</option>`).join("");
-    awayTeam.innerHTML = teams.map(team => `<option value="${team}">${team}</option>`).join("");
-    if (teams.length > 1) awayTeam.selectedIndex = 1;
-    visualisationTeam.innerHTML = teams.map(team => `<option value="${team}">${team}</option>`).join("");
-    status.textContent = `${teams.length} teams available`;
-    visualisationStatus.textContent = "Choose a team";
-    visualisationData = null;
-    visualisationContent.classList.add("hidden");
-    visualisationEmpty.classList.remove("hidden");
-    await loadTeamVisualisation();
+    fixturesById = new Map(payload.fixtures.map(fixture => [fixture.id, fixture]));
+    const availableFixtures = payload.fixtures.filter(fixture => fixture.prediction_available);
+    if (!payload.fixtures.length) {
+      fixtureSelect.innerHTML = "<option value=\"\">No upcoming fixtures found</option>";
+      status.textContent = "No upcoming fixtures are currently available";
+      fixtureSelect.disabled = true;
+      return;
+    }
+
+    fixtureSelect.innerHTML = payload.fixtures.map(fixture => {
+      const kickoff = new Date(fixture.kickoff);
+      const dateText = new Intl.DateTimeFormat(undefined, {
+        dateStyle: "medium",
+        timeStyle: "short"
+      }).format(kickoff);
+      const disabled = fixture.prediction_available ? "" : "disabled";
+      const label = `${dateText} · ${fixture.home_team} vs ${fixture.away_team}`;
+      return `<option value="${escapeHtml(fixture.id)}" ${disabled}>${escapeHtml(label)}</option>`;
+    }).join("");
+    fixtureSelect.disabled = availableFixtures.length === 0;
+    if (availableFixtures.length) {
+      fixtureSelect.value = availableFixtures[0].id;
+      fixtureSelect.disabled = false;
+      status.textContent = `${availableFixtures.length} upcoming matches · ${payload.season.slice(0, 2)}/${payload.season.slice(2)}`;
+      showSelectedFixture();
+    } else {
+      status.textContent = "Fixtures found, but team data is not available for predictions";
+    }
   } catch (error) {
     status.textContent = error.message;
     status.classList.add("error");
-  } finally {
-    homeTeam.disabled = false;
-    awayTeam.disabled = false;
   }
 }
 
-competition.addEventListener("change", loadTeams);
+function showSelectedFixture() {
+  const fixture = fixturesById.get(fixtureSelect.value);
+  if (!fixture) {
+    fixturePreview.classList.add("hidden");
+    return;
+  }
+
+  document.querySelector("#fixture-home-name").textContent = fixture.home_team;
+  document.querySelector("#fixture-away-name").textContent = fixture.away_team;
+  document.querySelector("#fixture-kickoff").textContent =
+    new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeStyle: "short" })
+      .format(new Date(fixture.kickoff));
+  setTeamBadge("home", fixture.home_logo, fixture.home_team);
+  setTeamBadge("away", fixture.away_logo, fixture.away_team);
+  fixturePreview.classList.remove("hidden");
+}
+
+function setTeamBadge(side, logo, teamName) {
+  const image = document.querySelector(`#${side}-logo`);
+  const initials = document.querySelector(`#${side}-initials`);
+  initials.textContent = teamName.split(/\s+/).map(part => part[0]).join("").slice(0, 3);
+  initials.hidden = Boolean(logo);
+  image.hidden = !logo;
+  image.alt = `${teamName} logo`;
+  image.onerror = () => {
+    image.hidden = true;
+    initials.hidden = false;
+  };
+  image.src = logo || "";
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, character => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    "\"": "&quot;",
+    "'": "&#39;"
+  })[character]);
+}
+
+competition.addEventListener("change", loadFixtures);
+fixtureSelect.addEventListener("change", showSelectedFixture);
 
 form.addEventListener("submit", async event => {
   event.preventDefault();
+  const fixture = fixturesById.get(fixtureSelect.value);
+  if (!fixture || !fixture.prediction_available) {
+    status.textContent = "Select a fixture with available current-season team data.";
+    status.classList.add("error");
+    return;
+  }
+
   button.disabled = true;
   button.textContent = "Calculating...";
 
@@ -58,8 +135,8 @@ form.addEventListener("submit", async event => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         competition: competition.value,
-        home_team: homeTeam.value,
-        away_team: awayTeam.value
+        home_team: fixture.home_team,
+        away_team: fixture.away_team
       })
     });
     const payload = await response.json();
@@ -101,7 +178,8 @@ form.addEventListener("submit", async event => {
   }
 });
 
-loadTeams();
+loadFixtures();
+loadVisualisationTeams();
 
 document.querySelectorAll(".tab-button").forEach(tab => {
   tab.addEventListener("click", () => {
@@ -109,11 +187,236 @@ document.querySelectorAll(".tab-button").forEach(tab => {
     document.querySelectorAll(".tab-content").forEach(content => content.classList.remove("active"));
     tab.classList.add("active");
     document.querySelector(`#${tab.dataset.tab}-tab`).classList.add("active");
+    if (tab.dataset.tab === "performance") loadModelPerformance();
   });
 });
 
+visualisationCompetition.addEventListener("change", loadVisualisationTeams);
 visualisationTeam.addEventListener("change", loadTeamVisualisation);
 visualisationMetric.addEventListener("change", renderTeamChart);
+performanceCompetition.addEventListener("change", loadModelPerformance);
+
+async function loadModelPerformance() {
+  const requestId = ++performanceRequestId;
+  const competitionCode = performanceCompetition.value;
+  const cached = modelPerformanceCache.get(competitionCode);
+  if (cached) {
+    renderModelPerformance(cached);
+    return;
+  }
+
+  performanceStatus.textContent = "Loading weekly results...";
+  performanceStatus.classList.remove("error");
+  performanceContent.classList.add("hidden");
+  performanceEmpty.classList.remove("hidden");
+  performanceEmpty.textContent = "Loading the current-season backtest...";
+
+  try {
+    const response = await fetch(
+      `/api/model-performance?competition=${encodeURIComponent(competitionCode)}`
+    );
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error);
+    if (requestId !== performanceRequestId) return;
+
+    modelPerformanceCache.set(competitionCode, payload);
+    renderModelPerformance(payload);
+  } catch (error) {
+    if (requestId !== performanceRequestId) return;
+    performanceStatus.textContent = error.message;
+    performanceStatus.classList.add("error");
+    performanceEmpty.textContent = "Weekly model performance could not be loaded.";
+  }
+}
+
+function renderModelPerformance(payload) {
+  const metrics = payload.metrics;
+  performanceStatus.classList.remove("error");
+  if (!metrics.matches) {
+    performanceStatus.textContent = "No evaluated matches";
+    performanceContent.classList.add("hidden");
+    performanceEmpty.classList.remove("hidden");
+    performanceEmpty.textContent = "There are no current-season weeks with enough prior results to evaluate yet.";
+    return;
+  }
+
+  performanceStatus.textContent =
+    `${metrics.matches} matches · ${payload.weeks.length} weeks · ${payload.season.slice(0, 2)}/${payload.season.slice(2)}`;
+  performanceEmpty.classList.add("hidden");
+  performanceContent.classList.remove("hidden");
+  performanceSummary.innerHTML = [
+    ["Outcome accuracy", `${(metrics.accuracy * 100).toFixed(1)}%`, "Correct most-likely results"],
+    ["Log loss", metrics.log_loss.toFixed(3), "Lower is better"],
+    ["Mean goal error", `${metrics.goal_mae.toFixed(2)} goals`, "Average error per team"],
+    ["Matches evaluated", metrics.matches, "Across completed weeks"]
+  ].map(([label, value, note]) => `
+    <article class="performance-card">
+      <p>${label}</p>
+      <strong>${value}</strong>
+      <small>${note}</small>
+    </article>
+  `).join("");
+
+  performanceMethod.textContent =
+    `Results are grouped Monday to Sunday. Each week's forecasts use only matches completed before that week; tuning uses earlier weeks only and begins after ${payload.minimum_tuning_matches} prior predictions. The opening week is omitted because it has no prior results.`;
+  performanceWeeks.innerHTML = payload.weeks.map(week => {
+    const date = formatPerformanceDate(week.week_start);
+    const tuningHistory = week.tuning_matches < payload.minimum_tuning_matches
+      ? `Baseline · ${week.tuning_matches} earlier predictions`
+      : `${week.tuning_matches} earlier predictions`;
+    const parameters = describeModelParameters(week.parameters);
+    const matches = week.match_details.map(match => `
+      <li class="performance-match">
+        <div class="performance-fixture">
+          <strong>${escapeHtml(match.home_team)} vs ${escapeHtml(match.away_team)}</strong>
+          <small>${formatPerformanceDate(match.match_date)}</small>
+        </div>
+        <span><small>Predicted goals</small>${match.predicted_home_goals.toFixed(2)} - ${match.predicted_away_goals.toFixed(2)}</span>
+        <span><small>Home / draw / away</small>${match.home_win_probability.toFixed(1)}% / ${match.draw_probability.toFixed(1)}% / ${match.away_win_probability.toFixed(1)}%</span>
+        <span><small>Actual result</small>${match.actual_home_goals} - ${match.actual_away_goals} · ${outcomeLabel(match.actual_outcome)}</span>
+      </li>
+    `).join("");
+
+    return `
+      <tr>
+        <th scope="row">
+          <span>${date}</span>
+          <small>${parameters}</small>
+          <details class="week-match-details">
+            <summary>View ${week.matches} match results</summary>
+            <ul class="performance-match-list">${matches}</ul>
+          </details>
+        </th>
+        <td>${week.matches}</td>
+        <td>${(week.accuracy * 100).toFixed(1)}%</td>
+        <td>${week.log_loss.toFixed(3)}</td>
+        <td>${week.goal_mae.toFixed(2)}</td>
+        <td>${tuningHistory}</td>
+      </tr>
+    `;
+  }).join("");
+  renderAccuracyChart(payload.weeks);
+}
+
+function renderAccuracyChart(weeks) {
+  const width = 760;
+  const height = 300;
+  if (!weeks.length) {
+    accuracyChart.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    accuracyChart.innerHTML = `
+      <title>Weekly outcome accuracy</title>
+      <text x="${width / 2}" y="${height / 2}" text-anchor="middle">
+        No weekly accuracy data available
+      </text>
+    `;
+    return;
+  }
+
+  const margin = { top: 20, right: 18, bottom: 46, left: 48 };
+  const plotWidth = width - margin.left - margin.right;
+  const plotHeight = height - margin.top - margin.bottom;
+  const x = index => margin.left + (
+    weeks.length === 1 ? plotWidth / 2 : index * plotWidth / (weeks.length - 1)
+  );
+  const y = accuracy => margin.top + plotHeight * (1 - accuracy);
+  let svg = `
+    <title>Weekly outcome accuracy</title>
+    <desc>Accuracy for ${weeks.length} evaluated matchweeks, from ${escapeHtml(formatPerformanceDate(weeks[0].week_start))} to ${escapeHtml(formatPerformanceDate(weeks[weeks.length - 1].week_start))}.</desc>
+    <g class="chart-grid">
+  `;
+
+  for (let tick = 0; tick <= 4; tick += 1) {
+    const accuracy = tick / 4;
+    const gridY = y(accuracy);
+    svg += `
+      <line x1="${margin.left}" y1="${gridY}" x2="${width - margin.right}" y2="${gridY}"></line>
+      <text x="${margin.left - 10}" y="${gridY + 4}" text-anchor="end">${accuracy * 100}%</text>
+    `;
+  }
+  svg += "</g>";
+
+  const points = weeks.map((week, index) => `${x(index)},${y(week.accuracy)}`).join(" ");
+  if (weeks.length > 1) {
+    svg += `<polyline class="accuracy-line" points="${points}"></polyline>`;
+  }
+  weeks.forEach((week, index) => {
+    const date = formatPerformanceDate(week.week_start);
+    svg += `
+      <circle class="accuracy-point" cx="${x(index)}" cy="${y(week.accuracy)}" r="5">
+        <title>${escapeHtml(date)}: ${(week.accuracy * 100).toFixed(1)}% accuracy across ${week.matches} matches</title>
+      </circle>
+    `;
+  });
+
+  const labelEvery = Math.max(1, Math.ceil(weeks.length / 7));
+  weeks.forEach((week, index) => {
+    if (index % labelEvery === 0 || index === weeks.length - 1) {
+      svg += `
+        <text class="accuracy-x-label" x="${x(index)}" y="${height - 12}" text-anchor="middle">
+          ${escapeHtml(formatPerformanceShortDate(week.week_start))}
+        </text>
+      `;
+    }
+  });
+
+  accuracyChart.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  accuracyChart.innerHTML = svg;
+}
+
+function formatPerformanceDate(value) {
+  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium" })
+    .format(new Date(`${value}T12:00:00`));
+}
+
+function formatPerformanceShortDate(value) {
+  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" })
+    .format(new Date(`${value}T12:00:00`));
+}
+
+function describeModelParameters(parameters) {
+  const lookback = parameters.lookback_matches ?? "all";
+  const halfLife = parameters.recency_half_life === null
+    ? "uniform weighting"
+    : `${parameters.recency_half_life} match half-life`;
+  return `${lookback}-match window · ${halfLife} · ${parameters.prior_strength} prior · ${parameters.home_edge.toFixed(2)} home edge`;
+}
+
+function outcomeLabel(outcome) {
+  return { H: "home win", D: "draw", A: "away win" }[outcome] || "unknown";
+}
+
+async function loadVisualisationTeams() {
+  visualisationStatus.textContent = "Loading teams...";
+  visualisationStatus.classList.remove("error");
+  visualisationTeam.disabled = true;
+
+  try {
+    const response = await fetch(
+      `/api/teams?competition=${encodeURIComponent(visualisationCompetition.value)}`
+    );
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error);
+
+    visualisationTeam.innerHTML = payload.teams
+      .map(team => `<option value="${escapeHtml(team)}">${escapeHtml(team)}</option>`)
+      .join("");
+    visualisationTeam.disabled = payload.teams.length === 0;
+    if (payload.teams.length) {
+      await loadTeamVisualisation();
+    } else {
+      visualisationStatus.textContent = "No teams available";
+      visualisationContent.classList.add("hidden");
+      visualisationEmpty.classList.remove("hidden");
+    }
+  } catch (error) {
+    visualisationStatus.textContent = error.message;
+    visualisationStatus.classList.add("error");
+    visualisationContent.classList.add("hidden");
+    visualisationEmpty.classList.remove("hidden");
+  } finally {
+    visualisationTeam.disabled = visualisationTeam.options.length === 0;
+  }
+}
 
 async function loadTeamVisualisation() {
   if (!visualisationTeam.value) return;
@@ -122,7 +425,7 @@ async function loadTeamVisualisation() {
 
   try {
     const response = await fetch(
-      `/api/team/${encodeURIComponent(visualisationTeam.value)}?competition=${encodeURIComponent(competition.value)}`
+      `/api/team/${encodeURIComponent(visualisationTeam.value)}?competition=${encodeURIComponent(visualisationCompetition.value)}`
     );
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error);

@@ -2,21 +2,178 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
+from datetime import datetime, timezone
 from functools import lru_cache
 
 import pandas as pd
+import requests
 from flask import Flask, jsonify, render_template, request
 
 from football_predictions.data import COMPETITIONS, FootballData, current_season_code
-from football_predictions.model import predict_match
+from football_predictions.backtest import (
+    MINIMUM_TUNING_MATCHES,
+    BacktestReport,
+    walk_forward_backtest,
+)
+from football_predictions.model import ModelParameters, predict_match
 
 
 app = Flask(__name__)
 
+ESPN_LEAGUES = {
+    "E0": "eng.1",
+    "E1": "eng.2",
+    "E2": "eng.3",
+    "E3": "eng.4",
+}
+
+TEAM_NAME_ALIASES = {
+    "manchester united": "Man United",
+    "nottingham forest": "Nott'm Forest",
+    "tottenham hotspur": "Tottenham",
+    "lincoln city": "Lincoln",
+    "norwich city": "Norwich",
+    "burton albion": "Burton",
+    "oxford united": "Oxford",
+    "peterborough united": "Peterboro",
+    "sheffield wednesday": "Sheffield Weds",
+    "bristol rovers": "Bristol Rvs",
+    "salford city": "Salford",
+    "york city": "York",
+}
 
 @lru_cache(maxsize=4)
 def load_competition(competition: str) -> FootballData:
     return FootballData.from_url(competition)
+
+
+@lru_cache(maxsize=4)
+def load_model_backtest(competition: str, season: str) -> BacktestReport:
+    """Cache the current-season walk-forward evaluation for a competition."""
+    if season != current_season_code():
+        raise ValueError("Only current-season model performance is available.")
+    return walk_forward_backtest(load_competition(competition))
+
+
+@lru_cache(maxsize=4)
+def load_model_parameters(competition: str, season: str) -> ModelParameters:
+    return load_model_backtest(competition, season).final_parameters
+
+
+@lru_cache(maxsize=4)
+def load_fixtures(competition: str, season: str) -> tuple[dict, ...]:
+    """Fetch upcoming fixtures month-by-month from ESPN for the current season."""
+    if competition not in ESPN_LEAGUES:
+        raise ValueError(f"Unknown competition: {competition}")
+    if season != current_season_code():
+        raise ValueError("Only current-season fixtures are available.")
+
+    start_year = 2000 + int(season[:2])
+    now = datetime.now(timezone.utc)
+    year, month = now.year, now.month
+    end_year = start_year + 1
+    fixtures = []
+
+    while (year, month) <= (end_year, 6):
+        url = (
+            "https://site.api.espn.com/apis/site/v2/sports/soccer/"
+            f"{ESPN_LEAGUES[competition]}/scoreboard"
+        )
+        try:
+            response = requests.get(
+                url,
+                params={"dates": f"{year}{month:02d}", "limit": 200},
+                timeout=20,
+            )
+            response.raise_for_status()
+            payload = response.json()
+        except (requests.RequestException, ValueError) as exc:
+            raise RuntimeError("Could not retrieve the current fixture schedule.") from exc
+
+        for event in payload.get("events", []):
+            kickoff_text = event.get("date")
+            if not kickoff_text:
+                continue
+            try:
+                kickoff = datetime.fromisoformat(kickoff_text.replace("Z", "+00:00"))
+            except ValueError:
+                continue
+
+            status_type = event.get("status", {}).get("type", {})
+            if kickoff < now or status_type.get("completed", False):
+                continue
+
+            competition_data = next(
+                (
+                    item
+                    for item in event.get("competitions", [])
+                    if item.get("competitors")
+                ),
+                None,
+            )
+            if competition_data is None:
+                continue
+
+            competitors = {
+                item.get("homeAway"): item.get("team", {})
+                for item in competition_data["competitors"]
+            }
+            home = competitors.get("home")
+            away = competitors.get("away")
+            if not home or not away:
+                continue
+
+            fixtures.append(
+                {
+                    "id": str(event.get("id", "")),
+                    "kickoff": kickoff.isoformat(),
+                    "home_name": home.get("displayName", ""),
+                    "home_short_name": home.get("shortDisplayName", ""),
+                    "home_logo": _espn_logo(home.get("logo")),
+                    "away_name": away.get("displayName", ""),
+                    "away_short_name": away.get("shortDisplayName", ""),
+                    "away_logo": _espn_logo(away.get("logo")),
+                }
+            )
+
+        if month == 12:
+            year += 1
+            month = 1
+        else:
+            month += 1
+
+    return tuple(sorted(fixtures, key=lambda fixture: fixture["kickoff"]))
+
+
+def _espn_logo(url: str | None) -> str:
+    if url and url.startswith("https://a.espncdn.com/"):
+        return url
+    return ""
+
+
+def _normalize_team_name(name: str) -> str:
+    return "".join(character.lower() for character in name if character.isalnum())
+
+
+def _resolve_data_team(
+    provider_name: str,
+    short_name: str,
+    teams: set[str],
+) -> str | None:
+    for candidate in (provider_name, short_name):
+        if candidate in teams:
+            return candidate
+
+    alias = TEAM_NAME_ALIASES.get(provider_name.casefold())
+    if alias in teams:
+        return alias
+
+    normalized_names = {_normalize_team_name(team): team for team in teams}
+    for candidate in (provider_name, short_name):
+        if _normalize_team_name(candidate) in normalized_names:
+            return normalized_names[_normalize_team_name(candidate)]
+    return None
 
 
 @app.get("/")
@@ -42,6 +199,49 @@ def teams():
         return jsonify(error=str(exc)), 502
 
 
+@app.get("/api/fixtures")
+def fixtures():
+    competition = request.args.get("competition", "E0").upper()
+    if competition not in COMPETITIONS:
+        return jsonify(error="Unknown competition."), 400
+
+    try:
+        source = load_competition(competition)
+        teams = set(source.team_names())
+        schedule = load_fixtures(competition, current_season_code())
+        match_options = []
+        for fixture in schedule:
+            home_team = _resolve_data_team(
+                fixture["home_name"],
+                fixture["home_short_name"],
+                teams,
+            )
+            away_team = _resolve_data_team(
+                fixture["away_name"],
+                fixture["away_short_name"],
+                teams,
+            )
+            match_options.append(
+                {
+                    "id": fixture["id"],
+                    "kickoff": fixture["kickoff"],
+                    "home_team": home_team or fixture["home_name"],
+                    "away_team": away_team or fixture["away_name"],
+                    "home_logo": fixture["home_logo"],
+                    "away_logo": fixture["away_logo"],
+                    "prediction_available": bool(home_team and away_team),
+                }
+            )
+
+        return jsonify(
+            fixtures=match_options,
+            season=current_season_code(),
+            source="ESPN",
+        )
+    except (RuntimeError, ValueError) as exc:
+        return jsonify(error=str(exc)), 502
+
+
 @app.post("/api/predict")
 def predict():
     payload = request.get_json(silent=True) or {}
@@ -54,10 +254,76 @@ def predict():
 
     try:
         source = load_competition(competition)
-        return jsonify(predict_match(source, home_team, away_team).to_dict())
+        parameters = load_model_parameters(competition, current_season_code())
+        prediction = predict_match(source, home_team, away_team, parameters)
+        return jsonify(
+            **prediction.to_dict(),
+            model_parameters=asdict(parameters),
+            tuning_objective="outcome_log_loss",
+        )
     except (RuntimeError, ValueError) as exc:
         status = 400 if isinstance(exc, ValueError) else 502
         return jsonify(error=str(exc)), status
+
+
+@app.get("/api/model-performance")
+def model_performance():
+    competition = request.args.get("competition", "E0").upper()
+    if competition not in COMPETITIONS:
+        return jsonify(error="Unknown competition."), 400
+
+    try:
+        report = load_model_backtest(competition, current_season_code())
+        match_count = len(report.matches)
+        metrics = {
+            "matches": match_count,
+            "accuracy": (
+                sum(match.correct_outcome for match in report.matches) / match_count
+                if match_count
+                else None
+            ),
+            "log_loss": (
+                sum(match.log_loss for match in report.matches) / match_count
+                if match_count
+                else None
+            ),
+            "goal_mae": (
+                sum(match.goal_mae for match in report.matches) / match_count
+                if match_count
+                else None
+            ),
+        }
+        weeks = []
+        for week in report.weeks:
+            matches = [
+                asdict(match)
+                for match in report.matches
+                if match.week_start == week.week_start
+            ]
+            weeks.append(
+                {
+                    "week_start": week.week_start,
+                    "matches": week.matches,
+                    "accuracy": week.accuracy,
+                    "log_loss": week.log_loss,
+                    "goal_mae": week.goal_mae,
+                    "parameters": asdict(week.parameters),
+                    "tuning_matches": week.tuning_matches,
+                    "match_details": matches,
+                }
+            )
+
+        return jsonify(
+            competition=competition,
+            season=report.season,
+            metrics=metrics,
+            weeks=weeks,
+            final_parameters=asdict(report.final_parameters),
+            tuning_matches=report.tuning_matches,
+            minimum_tuning_matches=MINIMUM_TUNING_MATCHES,
+        )
+    except (RuntimeError, ValueError) as exc:
+        return jsonify(error=str(exc)), 502
 
 
 @app.get("/api/team/<path:team>")

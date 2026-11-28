@@ -14,7 +14,7 @@ A Python application that estimates match outcomes and match statistics for Engl
 ## Requirements
 
 - Python 3.10 or later
-- Internet access for downloading match data, unless a local CSV is supplied
+- Internet access for current-season statistics and fixture schedules
 
 Install dependencies:
 
@@ -30,14 +30,18 @@ Start the web application:
 py app.py
 ```
 
-Open `http://127.0.0.1:5000` in a browser. Select a competition, home team, and away
-team, then choose **Predict match**. The app automatically uses the current season.
+Open `http://127.0.0.1:5000` in a browser. Choose a league and an upcoming fixture,
+then choose **Predict match**. The app automatically uses the current season.
 
 ### Web app features
 
 - Competition dropdown for the Premier League, Championship, League One, and League Two
 - Current season selected automatically (no season picker)
-- Home and away team dropdowns loaded from the selected competition
+- Upcoming fixture dropdown with kickoff time and team badges
+- Fixture schedules and logos from ESPN; prediction statistics from football-data.co.uk
+- Independent league and team selectors in the visualisation tab
+- Model performance tab with an accuracy-over-time chart, week-by-week results, log loss,
+  goal error, and match details
 - Predicted goals, win/draw/away probabilities, decimal odds, shots, shots on target,
   and corners
 - Data visualisation tab with team season totals and averages
@@ -67,6 +71,36 @@ Display command help:
 py main.py --help
 ```
 
+## Walk-forward model tuning
+
+Run a current-season backtest from the repository root:
+
+```powershell
+py -m football_predictions.backtest --competition E0
+```
+
+Save every pre-week prediction and its actual result to CSV:
+
+```powershell
+py -m football_predictions.backtest --competition E0 --output outputs/E0-walk-forward.csv
+```
+
+The backtest groups completed matches into Monday-to-Sunday weeks. It skips the
+opening week because no current-season results are available before it. For each
+later week, it selects settings using only predictions and results from earlier
+weeks, then predicts the current week's matches. Parameter selection optimizes
+win/draw/loss probability log loss, with a 20-match minimum tuning history;
+until then it uses the existing six-match, unweighted model. The report includes
+weekly and match-level predictions, actual scores, log loss, outcome accuracy,
+and goal MAE. The CSV includes the parameter settings used for each week.
+
+The parameter search adjusts recent-match lookback, recency half-life, shrinkage
+toward league scoring averages, and home-edge scaling. The web app and normal
+CLI predictions use the settings selected from the current season's historical
+walk-forward results. The web app caches those settings for the running process.
+Only current-season match data is used; results for earlier seasons are not
+silently included.
+
 ## Command options
 
 - `--competition`: league code (`E0`, `E1`, `E2`, or `E3`)
@@ -77,25 +111,29 @@ py main.py --help
 ## How it works
 
 1. `FootballData` downloads or reads a match CSV and validates its required columns.
-2. `predict_match` calculates recent goal, shot, shot-on-target, and corner averages.
-3. Attack and defence strength values are compared with league averages.
-4. The predicted goal totals feed a Poisson distribution over scores from 0-0 to 9-9.
-5. Probabilities are summed for home win, draw, and away win outcomes.
-6. The CLI prints the result and can save it to a text file.
+2. The walk-forward tuner compares parameter settings on predictions made before
+   each historical week, optimizing outcome log loss without using that week's
+   results to tune its predictions.
+3. `predict_match` calculates weighted, venue-specific attack and defence
+   estimates, shrunk toward the current-season league averages.
+4. The predicted goal totals feed independent Poisson distributions, and their
+   score probabilities are summed for home win, draw, and away win.
+5. The CLI prints the result and can save it to a text file.
 
 ## Project structure
 
 ```text
 main.py                         Application entry point
+app.py                          Flask web application and JSON endpoints
 football_predictions/
   __init__.py                   Public package exports
-  data.py                       CSV/download handling and validation
-  model.py                      Prediction calculations
+  data.py                       Current-season CSV download and validation
+  model.py                      Tunable goal model and Poisson probabilities
+  backtest.py                   Chronological tuning and backtest report
   cli.py                        Command-line interface
-active_files/                   Earlier working scripts retained for reference
-analysis/                       Earlier experimental analysis
-files_in_progress/              Experimental API integrations
-redundant_files/                Superseded implementation files
+templates/index.html            Web application interface
+static/                         Browser scripts and styling
+tests/                          Unit and endpoint tests
 ```
 
 Predictions are statistical estimates, not guaranteed outcomes. Match data quality and stale seasons can materially affect results.

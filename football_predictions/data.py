@@ -44,6 +44,24 @@ REQUIRED_COLUMNS = {
 }
 
 
+def parse_match_dates(values: pd.Series) -> pd.Series:
+    """Parse ISO dates and football-data day-first dates without ambiguity."""
+    normalized = values.astype("string").str.strip()
+    iso_dates = normalized.str.match(r"^\d{4}-\d{2}-\d{2}", na=False)
+    parsed = pd.Series(pd.NaT, index=values.index, dtype="datetime64[ns]")
+    parsed.loc[iso_dates] = pd.to_datetime(
+        normalized.loc[iso_dates],
+        errors="coerce",
+        dayfirst=False,
+    )
+    parsed.loc[~iso_dates] = pd.to_datetime(
+        normalized.loc[~iso_dates],
+        errors="coerce",
+        dayfirst=True,
+    )
+    return parsed
+
+
 class FootballData:
     """Loads match data from football-data.co.uk and exposes useful views."""
 

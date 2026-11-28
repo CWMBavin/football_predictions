@@ -5,13 +5,17 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from .backtest import format_parameters, select_model_parameters
 from .data import COMPETITIONS, FootballData, current_season_code
-from .model import MatchPrediction, predict_match
+from .model import MatchPrediction, ModelParameters, predict_match
 
 
-def format_prediction(prediction: MatchPrediction) -> str:
+def format_prediction(
+    prediction: MatchPrediction,
+    parameters: ModelParameters | None = None,
+) -> str:
     season = current_season_code()
-    return (
+    text = (
         f"Season: {season[:2]}/{season[2:]}\n"
         f"{prediction.home_team} {prediction.home_goals:.2f} - "
         f"{prediction.away_goals:.2f} {prediction.away_team}\n"
@@ -26,6 +30,9 @@ def format_prediction(prediction: MatchPrediction) -> str:
         f"{prediction.away_shots_on_target:.2f}\n"
         f"Corners: {prediction.home_corners:.2f} - {prediction.away_corners:.2f}"
     )
+    if parameters is not None:
+        text += f"\nTuned parameters: {format_parameters(parameters)}"
+    return text
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -61,8 +68,9 @@ def main(argv: list[str] | None = None) -> int:
         if not away_team:
             away_team = input(f"Away team {teams}: ").strip()
 
-        prediction = predict_match(source, home_team, away_team)
-        text = format_prediction(prediction)
+        parameters = select_model_parameters(source)
+        prediction = predict_match(source, home_team, away_team, parameters)
+        text = format_prediction(prediction, parameters)
         print(text)
 
         if args.output:

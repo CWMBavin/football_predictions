@@ -69,6 +69,10 @@ class WebAppTests(unittest.TestCase):
             correct_outcome=True,
             parameters=parameters,
             tuning_matches=24,
+            value_bet_outcome="H",
+            value_bet_odds=2.5,
+            expected_value=0.5,
+            profit_units=1.5,
         )
         week = WeeklyBacktestSummary(
             week_start="2026-09-07",
@@ -78,6 +82,9 @@ class WebAppTests(unittest.TestCase):
             goal_mae=0.55,
             parameters=parameters,
             tuning_matches=24,
+            bets=1,
+            profit_units=1.5,
+            roi=150,
         )
         report = BacktestReport(
             matches=(result,),
@@ -96,11 +103,14 @@ class WebAppTests(unittest.TestCase):
         payload = response.get_json()
         self.assertEqual(payload["metrics"]["matches"], 1)
         self.assertEqual(payload["metrics"]["accuracy"], 1)
+        self.assertEqual(payload["metrics"]["roi"], 150)
+        self.assertEqual(payload["metrics"]["value_bets"], 1)
         self.assertEqual(payload["minimum_tuning_matches"], 20)
         self.assertEqual(
             payload["weeks"][0]["match_details"][0]["actual_outcome"],
             "H",
         )
+        self.assertEqual(payload["weeks"][0]["roi"], 150)
 
     def test_prediction_endpoint_returns_selected_model_parameters(self) -> None:
         parameters = ModelParameters(
@@ -127,6 +137,48 @@ class WebAppTests(unittest.TestCase):
         payload = response.get_json()
         self.assertEqual(payload["model_parameters"]["lookback_matches"], 4)
         self.assertEqual(payload["tuning_objective"], "outcome_log_loss")
+
+    def test_prediction_endpoint_includes_live_odds_and_value_bets(self) -> None:
+        event = {
+            "home_team": "Arsenal",
+            "away_team": "Chelsea",
+            "bookmakers": [
+                {
+                    "title": "Test bookmaker",
+                    "markets": [
+                        {
+                            "key": "h2h",
+                            "outcomes": [
+                                {"name": "Arsenal", "price": 20},
+                                {"name": "Draw", "price": 20},
+                                {"name": "Chelsea", "price": 20},
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+        with (
+            patch.object(web_app, "load_competition", return_value=self.source),
+            patch.object(web_app, "load_model_parameters", return_value=ModelParameters()),
+            patch.object(web_app, "is_configured", return_value=True),
+            patch.object(web_app, "competition_odds", return_value=(event,)),
+            web_app.app.test_client() as client,
+        ):
+            response = client.post(
+                "/api/predict",
+                json={
+                    "competition": "E0",
+                    "home_team": "Arsenal",
+                    "away_team": "Chelsea",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        self.assertEqual(payload["live_odds"]["home"]["price"], 20)
+        self.assertTrue(payload["value_bets"])
+        self.assertEqual(payload["odds_status"], "Live odds available")
 
     def test_index_renders_competition_selector(self) -> None:
         with patch.object(web_app, "current_season_code", return_value="2627"):

@@ -33,6 +33,28 @@ py app.py
 Open `http://127.0.0.1:5000` in a browser. Choose a league and an upcoming fixture,
 then choose **Predict match**. The app automatically uses the current season.
 
+To enable live bookmaker odds, create a `.env` file in the repository root and add your
+Odds API key (the file is git-ignored and must not be committed):
+
+```text
+ODDS_API_KEY=your-key
+```
+
+Install the requirements if needed, then restart the app so it loads `.env`:
+
+```powershell
+py -m pip install -r requirements.txt
+py app.py
+```
+
+Odds retrieval uses one UK-region head-to-head (1X2) request per competition and caches
+the response for 15 minutes. Requests are made only when odds are needed for a fixture.
+Daily value bets are ranked by expected return using model probabilities and the best
+available decimal price. Historical profitability uses positive expected-value picks
+and any `AvgH`, `AvgD`, and `AvgA` closing odds present in the season data: one unit is
+staked per pick, and matches without those odds are excluded. It reports historical
+profitability only when such odds exist; live odds are not substituted for past prices.
+
 ### Web app features
 
 - Homepage with corner hamburger navigation to all application sections
@@ -43,7 +65,9 @@ then choose **Predict match**. The app automatically uses the current season.
 - Quick view of today’s and tomorrow’s fixtures with colour-coded outcome probabilities
 - Independent league and team selectors in the visualisation tab
 - Model performance tab with an accuracy-over-time chart, week-by-week results, log loss,
-  goal error, and match details
+  goal error, value-bet ROI, and match details
+- The Odds API UK 1X2 bookmaker prices, best available price per outcome, and positive
+  expected-value selections
 - Predicted goals, win/draw/away probabilities, decimal odds, shots, shots on target,
   and corners
 - Data visualisation tab with team season totals and averages

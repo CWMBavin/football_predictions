@@ -14,6 +14,9 @@ const quickViewToday = document.querySelector("#quick-view-today");
 const quickViewTomorrow = document.querySelector("#quick-view-tomorrow");
 const quickViewTodayHeading = document.querySelector("#quick-view-today-heading");
 const quickViewTomorrowHeading = document.querySelector("#quick-view-tomorrow-heading");
+const valueBetsContent = document.querySelector("#value-bets-content");
+const valueBetsEmpty = document.querySelector("#value-bets-empty");
+const quickViewOddsStatus = document.querySelector("#quick-view-odds-status");
 const visualisationTeam = document.querySelector("#visualisation-team");
 const visualisationCompetition = document.querySelector("#visualisation-competition");
 const visualisationMetric = document.querySelector("#visualisation-metric");
@@ -119,19 +122,25 @@ async function loadQuickView() {
     quickViewStatus.textContent = totalMatches
       ? `${totalMatches} matches · ${payload.season.slice(0, 2)}/${payload.season.slice(2)}`
       : "No scheduled matches today or tomorrow";
+    quickViewOddsStatus.textContent = payload.odds_status;
     if (!totalMatches) {
+      renderValueBets([]);
       quickViewEmpty.textContent = "No upcoming matches are scheduled for today or tomorrow.";
       return;
     }
 
     quickViewToday.innerHTML = renderQuickViewMatches(todayMatches);
     quickViewTomorrow.innerHTML = renderQuickViewMatches(tomorrowMatches);
+    renderValueBets(payload.value_bets || []);
+    quickViewOddsStatus.textContent = payload.odds_status;
     quickViewEmpty.classList.add("hidden");
     quickViewContent.classList.remove("hidden");
   } catch (error) {
     if (requestId !== quickViewRequestId) return;
     quickViewStatus.textContent = error.message;
     quickViewStatus.classList.add("error");
+    renderValueBets([]);
+    quickViewOddsStatus.textContent = "Live odds could not be loaded.";
     quickViewEmpty.textContent = "Today’s and tomorrow’s fixtures could not be loaded.";
   }
 }
@@ -179,6 +188,16 @@ function renderQuickViewMatches(matches) {
           `;
         }).join("")
       : '<p class="quick-view-unavailable">Model prediction unavailable for these teams.</p>';
+    const marketOdds = match.live_odds
+      ? `<div class="quick-view-market-odds">
+          ${["home", "draw", "away"].map(side => {
+            const selection = match.live_odds[side];
+            return selection
+              ? `<span>${side === "home" ? "H" : side === "draw" ? "D" : "A"} ${Number(selection.price).toFixed(2)}</span>`
+              : "";
+          }).join("")}
+        </div>`
+      : "";
 
     return `
       <article class="quick-view-match">
@@ -190,9 +209,56 @@ function renderQuickViewMatches(matches) {
         </div>
         <div class="quick-view-teams">${teams}</div>
         <div class="quick-view-probabilities">${probabilities}</div>
+        ${marketOdds}
       </article>
     `;
   }).join("");
+}
+
+function renderValueBets(bets) {
+  if (!bets.length) {
+    valueBetsContent.classList.add("hidden");
+    valueBetsEmpty.classList.remove("hidden");
+    return;
+  }
+
+  valueBetsEmpty.classList.add("hidden");
+  valueBetsContent.classList.remove("hidden");
+  valueBetsContent.innerHTML = bets.slice(0, 8).map(bet => `
+    <article class="value-bet-card">
+      <div>
+        <strong>${escapeHtml(bet.home_team)} vs ${escapeHtml(bet.away_team)}</strong>
+        <small>${escapeHtml(bet.competition)} · ${escapeHtml(bet.label)} · ${escapeHtml(bet.bookmaker)}</small>
+      </div>
+      <span class="value-bet-price">${Number(bet.odds).toFixed(2)}</span>
+      <span class="value-bet-edge">+${Number(bet.expected_value).toFixed(1)}% expected return</span>
+    </article>
+  `).join("");
+}
+
+function renderMarketOdds(odds, bets, message) {
+  const statusElement = document.querySelector("#market-odds-status");
+  const grid = document.querySelector("#market-odds-grid");
+  const valueBetsElement = document.querySelector("#prediction-value-bets");
+  statusElement.textContent = message;
+  if (!odds) {
+    grid.innerHTML = "";
+    valueBetsElement.innerHTML = "";
+    return;
+  }
+
+  grid.innerHTML = ["home", "draw", "away"].map((side, index) => {
+    const selection = odds[side];
+    const label = ["Home win", "Draw", "Away win"][index];
+    return selection
+      ? `<article><span>${label}</span><strong>${Number(selection.price).toFixed(2)}</strong><small>${escapeHtml(selection.bookmaker)}</small></article>`
+      : `<article><span>${label}</span><strong>—</strong><small>No price available</small></article>`;
+  }).join("");
+  valueBetsElement.innerHTML = bets.length
+    ? `<strong>Positive expected-value picks:</strong> ${bets.map(bet =>
+        `${escapeHtml(bet.label)} at ${Number(bet.odds).toFixed(2)} (+${Number(bet.expected_value).toFixed(1)}% EV)`
+      ).join(" · ")}`
+    : "No positive expected-value picks at the available prices.";
 }
 
 function showSelectedFixture() {
@@ -282,6 +348,11 @@ form.addEventListener("submit", async event => {
       `${payload.draw_odds.toFixed(2)}/1`;
     document.querySelector("#away-odds").textContent =
       `${payload.away_win_odds.toFixed(2)}/1`;
+    renderMarketOdds(
+      payload.live_odds,
+      payload.value_bets || [],
+      payload.odds_status
+    );
     document.querySelector("#shots").textContent =
       `${payload.home_shots.toFixed(2)} - ${payload.away_shots.toFixed(2)}`;
     document.querySelector("#shots-target").textContent =
@@ -415,6 +486,7 @@ function renderModelPerformance(payload) {
     ["Outcome accuracy", `${(metrics.accuracy * 100).toFixed(1)}%`, "Correct most-likely results"],
     ["Log loss", metrics.log_loss.toFixed(3), "Lower is better"],
     ["Mean goal error", `${metrics.goal_mae.toFixed(2)} goals`, "Average error per team"],
+    ["Value-bet ROI", metrics.roi === null ? "N/A" : `${metrics.roi.toFixed(1)}%`, metrics.value_bets ? `${metrics.value_bets} one-unit bets · ${metrics.profit_units.toFixed(2)} units` : "Historical odds unavailable"],
     ["Matches evaluated", metrics.matches, "Across completed weeks"]
   ].map(([label, value, note]) => `
     <article class="performance-card">
@@ -425,7 +497,7 @@ function renderModelPerformance(payload) {
   `).join("");
 
   performanceMethod.textContent =
-    `Results are grouped Monday to Sunday. Each week's forecasts use only matches completed before that week; tuning uses earlier weeks only and begins after ${payload.minimum_tuning_matches} prior predictions. The opening week is omitted because it has no prior results.`;
+    `Results are grouped Monday to Sunday. Each week's forecasts use only matches completed before that week; tuning uses earlier weeks only and begins after ${payload.minimum_tuning_matches} prior predictions. Value-bet ROI stakes one unit only when model probability × recorded AvgH/AvgD/AvgA odds exceeds 1; ROI is per unit staked. Matches without historical bookmaker odds are excluded.`;
   performanceWeeks.innerHTML = payload.weeks.map(week => {
     const date = formatPerformanceDate(week.week_start);
     const tuningHistory = week.tuning_matches < payload.minimum_tuning_matches
@@ -441,6 +513,7 @@ function renderModelPerformance(payload) {
         <span><small>Predicted goals</small>${match.predicted_home_goals.toFixed(2)} - ${match.predicted_away_goals.toFixed(2)}</span>
         <span><small>Home / draw / away</small>${match.home_win_probability.toFixed(1)}% / ${match.draw_probability.toFixed(1)}% / ${match.away_win_probability.toFixed(1)}%</span>
         <span><small>Actual result</small>${match.actual_home_goals} - ${match.actual_away_goals} · ${outcomeLabel(match.actual_outcome)}</span>
+        <span><small>Value bet</small>${match.value_bet_outcome ? `${outcomeLabel(match.value_bet_outcome)} at ${match.value_bet_odds.toFixed(2)} · ${match.profit_units >= 0 ? "+" : ""}${match.profit_units.toFixed(2)} units` : "No positive EV bet"}</span>
       </li>
     `).join("");
 
@@ -458,6 +531,7 @@ function renderModelPerformance(payload) {
         <td>${(week.accuracy * 100).toFixed(1)}%</td>
         <td>${week.log_loss.toFixed(3)}</td>
         <td>${week.goal_mae.toFixed(2)}</td>
+        <td>${week.roi === null ? "N/A" : `${week.roi.toFixed(1)}%`}</td>
         <td>${tuningHistory}</td>
       </tr>
     `;

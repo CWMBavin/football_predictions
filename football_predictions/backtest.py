@@ -73,6 +73,10 @@ class MatchBacktestResult:
     correct_outcome: bool
     parameters: ModelParameters
     tuning_matches: int
+    value_bet_outcome: str | None = None
+    value_bet_odds: float | None = None
+    expected_value: float | None = None
+    profit_units: float | None = None
 
 
 @dataclass(frozen=True)
@@ -86,6 +90,9 @@ class WeeklyBacktestSummary:
     goal_mae: float
     parameters: ModelParameters
     tuning_matches: int
+    bets: int = 0
+    profit_units: float | None = None
+    roi: float | None = None
 
 
 @dataclass(frozen=True)
@@ -208,6 +215,39 @@ def _build_result(
     actual_away_goals = int(row["_away_goals"])
     actual = _actual_outcome(actual_home_goals, actual_away_goals)
     date = row["_date"]
+    probabilities = {
+        "H": prediction.home_win_probability / 100,
+        "D": prediction.draw_probability / 100,
+        "A": prediction.away_win_probability / 100,
+    }
+    bookmaker_odds = {}
+    for outcome, column in (("H", "AvgH"), ("D", "AvgD"), ("A", "AvgA")):
+        try:
+            price = float(str(row.get(column, "")))
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(price) and price > 1:
+            bookmaker_odds[outcome] = price
+
+    value_bet_outcome = None
+    value_bet_odds = None
+    expected_value = None
+    profit_units = None
+    if bookmaker_odds:
+        candidates = [
+            (outcome, probabilities[outcome] * price - 1, price)
+            for outcome, price in bookmaker_odds.items()
+        ]
+        best_outcome, best_expected_value, best_price = max(
+            candidates,
+            key=lambda item: item[1],
+        )
+        if best_expected_value > 0:
+            value_bet_outcome = best_outcome
+            value_bet_odds = best_price
+            expected_value = best_expected_value
+            profit_units = best_price - 1 if actual == best_outcome else -1.0
+
     return MatchBacktestResult(
         week_start=week_start.strftime("%Y-%m-%d"),
         match_date=date.strftime("%Y-%m-%d"),
@@ -237,6 +277,10 @@ def _build_result(
         )[1] == actual,
         parameters=parameters,
         tuning_matches=tuning_matches,
+        value_bet_outcome=value_bet_outcome,
+        value_bet_odds=value_bet_odds,
+        expected_value=expected_value,
+        profit_units=profit_units,
     )
 
 
@@ -322,6 +366,19 @@ def walk_forward_backtest(
                 goal_mae=sum(item.goal_mae for item in week_results) / match_count,
                 parameters=selected,
                 tuning_matches=tuning_matches,
+                bets=sum(item.profit_units is not None for item in week_results),
+                profit_units=(
+                    sum(item.profit_units for item in week_results if item.profit_units is not None)
+                    if any(item.profit_units is not None for item in week_results)
+                    else None
+                ),
+                roi=(
+                    100
+                    * sum(item.profit_units for item in week_results if item.profit_units is not None)
+                    / sum(item.profit_units is not None for item in week_results)
+                    if any(item.profit_units is not None for item in week_results)
+                    else None
+                ),
             )
         )
 
@@ -385,9 +442,27 @@ def _print_report(report: BacktestReport, competition: str) -> None:
     log_loss = sum(item.log_loss for item in report.matches) / len(report.matches)
     accuracy = sum(item.correct_outcome for item in report.matches) / len(report.matches)
     goal_mae = sum(item.goal_mae for item in report.matches) / len(report.matches)
+    bet_profits: list[float] = []
+    for item in report.matches:
+        if item.profit_units is not None:
+            bet_profits.append(item.profit_units)
+    roi = (
+        sum(bet_profits) / len(bet_profits) * 100
+        if bet_profits
+        else None
+    )
     print(
         f"\nOverall: {len(report.matches)} predictions, log loss {log_loss:.3f}, "
         f"accuracy {accuracy:.1%}, mean goal MAE {goal_mae:.2f}"
+    )
+    print(
+        "Value-bet profitability: "
+        + (
+            f"{roi:.1f}% ROI on {len(bet_profits)} one-unit bets "
+            f"({sum(bet_profits):+.2f} units)"
+            if roi is not None
+            else "unavailable (historical bookmaker odds not present)"
+        )
     )
     print(f"Parameters for upcoming matches: {format_parameters(report.final_parameters)}")
     print("\nMatch-by-match outcomes:")
@@ -424,6 +499,10 @@ def _write_csv(report: BacktestReport, path: Path) -> None:
         "log_loss",
         "goal_mae",
         "correct_outcome",
+        "value_bet_outcome",
+        "value_bet_odds",
+        "expected_value",
+        "profit_units",
         "lookback_matches",
         "recency_half_life",
         "prior_strength",

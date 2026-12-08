@@ -17,6 +17,12 @@ from football_predictions.backtest import (
     walk_forward_backtest,
 )
 from football_predictions.model import ModelParameters, predict_match
+from football_predictions.odds import (
+    best_match_odds,
+    competition_odds,
+    is_configured,
+    value_bets,
+)
 
 
 app = Flask(__name__)
@@ -176,6 +182,27 @@ def _resolve_data_team(
     return None
 
 
+def _match_odds_payload(
+    competition: str,
+    home_team: str,
+    away_team: str,
+    probabilities: dict[str, float],
+) -> tuple[dict | None, list[dict], str]:
+    if not is_configured():
+        return None, [], "Live odds unavailable: set the ODDS_API_KEY environment variable."
+    try:
+        odds = best_match_odds(
+            competition_odds(competition),
+            home_team,
+            away_team,
+        )
+    except RuntimeError as exc:
+        return None, [], str(exc)
+    if odds is None:
+        return None, [], "No live bookmaker odds are currently available for this fixture."
+    return odds, value_bets(odds, probabilities), "Live odds available"
+
+
 @app.get("/")
 def index():
     return render_template(
@@ -276,6 +303,8 @@ def quick_view():
 
     season = current_season_code()
     matches = []
+    daily_value_bets = []
+    odds_messages = set()
 
     try:
         now = datetime.now(timezone.utc)
@@ -295,6 +324,22 @@ def quick_view():
             source = load_competition(competition_code)
             teams = set(source.team_names())
             parameters = load_model_parameters(competition_code, season)
+            try:
+                odds_events = competition_odds(competition_code) if is_configured() else ()
+                if not is_configured():
+                    competition_odds_message = (
+                        "Live odds unavailable: set the ODDS_API_KEY environment variable."
+                    )
+                else:
+                    competition_odds_message = (
+                        "Live odds available"
+                        if odds_events
+                        else "No live bookmaker odds are currently available."
+                    )
+            except RuntimeError as exc:
+                odds_events = ()
+                competition_odds_message = str(exc)
+            odds_messages.add(competition_odds_message)
             for fixture, kickoff in daily_fixtures:
                 home_team = _resolve_data_team(
                     fixture["home_name"],
@@ -318,7 +363,7 @@ def quick_view():
                         home_team and away_team and home_team != away_team
                     ),
                 }
-                if match["prediction_available"]:
+                if home_team is not None and away_team is not None and home_team != away_team:
                     prediction = predict_match(
                         source,
                         home_team,
@@ -330,14 +375,56 @@ def quick_view():
                         draw_probability=prediction.draw_probability,
                         away_win_probability=prediction.away_win_probability,
                     )
+                    match_odds = best_match_odds(
+                        odds_events,
+                        match["home_team"],
+                        match["away_team"],
+                    )
+                    match["live_odds"] = match_odds
+                    match["value_bets"] = value_bets(
+                        match_odds,
+                        {
+                            "home": prediction.home_win_probability,
+                            "draw": prediction.draw_probability,
+                            "away": prediction.away_win_probability,
+                        },
+                    )
+                    if kickoff.astimezone(local_timezone).date() == today:
+                        daily_value_bets.extend(
+                            {
+                                **bet,
+                                "competition": competition_name,
+                                "home_team": match["home_team"],
+                                "away_team": match["away_team"],
+                                "kickoff": kickoff.isoformat(),
+                            }
+                            for bet in match["value_bets"]
+                        )
+                else:
+                    match["live_odds"] = None
+                    match["value_bets"] = []
                 matches.append(match)
 
         matches.sort(key=lambda match: match["kickoff"])
+        daily_value_bets.sort(
+            key=lambda bet: float(bet["expected_value"]),
+            reverse=True,
+        )
         return jsonify(
             today=today.isoformat(),
             tomorrow=(today + timedelta(days=1)).isoformat(),
             season=season,
             matches=matches,
+            value_bets=daily_value_bets,
+            odds_status=(
+                "; ".join(sorted(odds_messages))
+                if odds_messages
+                else (
+                    "Live odds unavailable: set the ODDS_API_KEY environment variable."
+                    if not is_configured()
+                    else "No upcoming matches today or tomorrow."
+                )
+            ),
         )
     except (RuntimeError, ValueError) as exc:
         return jsonify(error=str(exc)), 502
@@ -357,10 +444,23 @@ def predict():
         source = load_competition(competition)
         parameters = load_model_parameters(competition, current_season_code())
         prediction = predict_match(source, home_team, away_team, parameters)
+        odds, bets, odds_status = _match_odds_payload(
+            competition,
+            home_team,
+            away_team,
+            {
+                "home": prediction.home_win_probability,
+                "draw": prediction.draw_probability,
+                "away": prediction.away_win_probability,
+            },
+        )
         return jsonify(
             **prediction.to_dict(),
             model_parameters=asdict(parameters),
             tuning_objective="outcome_log_loss",
+            live_odds=odds,
+            value_bets=bets,
+            odds_status=odds_status,
         )
     except (RuntimeError, ValueError) as exc:
         status = 400 if isinstance(exc, ValueError) else 502
@@ -376,6 +476,11 @@ def model_performance():
     try:
         report = load_model_backtest(competition, current_season_code())
         match_count = len(report.matches)
+        bet_profits = [
+            match.profit_units
+            for match in report.matches
+            if match.profit_units is not None
+        ]
         metrics = {
             "matches": match_count,
             "accuracy": (
@@ -393,9 +498,22 @@ def model_performance():
                 if match_count
                 else None
             ),
+            "value_bets": len(bet_profits),
+            "profit_units": sum(bet_profits) if bet_profits else None,
+            "roi": (
+                sum(bet_profits) / len(bet_profits) * 100
+                if bet_profits
+                else None
+            ),
         }
         weeks = []
         for week in report.weeks:
+            week_profits = [
+                match.profit_units
+                for match in report.matches
+                if match.week_start == week.week_start
+                and match.profit_units is not None
+            ]
             matches = [
                 asdict(match)
                 for match in report.matches
@@ -408,6 +526,13 @@ def model_performance():
                     "accuracy": week.accuracy,
                     "log_loss": week.log_loss,
                     "goal_mae": week.goal_mae,
+                    "value_bets": len(week_profits),
+                    "profit_units": sum(week_profits) if week_profits else None,
+                    "roi": (
+                        sum(week_profits) / len(week_profits) * 100
+                        if week_profits
+                        else None
+                    ),
                     "parameters": asdict(week.parameters),
                     "tuning_matches": week.tuning_matches,
                     "match_details": matches,

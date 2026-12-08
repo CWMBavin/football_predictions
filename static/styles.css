@@ -287,11 +287,42 @@ button:disabled { opacity: 0.55; cursor: wait; }
 .quick-view-probability span { color: var(--muted); font-size: 0.65rem; }
 .quick-view-probability strong { font-size: 1rem; }
 .quick-view-unavailable, .quick-view-no-matches { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 0.82rem; }
+.quick-view-market-odds { display: flex; justify-content: flex-end; gap: 10px; margin-top: 10px; color: var(--muted); font-size: 0.72rem; }
+.value-bets-panel, .market-odds-panel {
+  margin: 16px 0;
+  border: 1px solid var(--surface-border);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.018);
+  padding: 14px;
+}
+.value-bets-panel .chart-heading, .market-odds-panel .chart-heading { margin-bottom: 10px; }
+.value-bets-panel h3, .market-odds-panel h3 { margin: 0; font-size: 1rem; }
+.compact-empty { min-height: 60px; margin: 0; padding: 12px; }
+.value-bets-list { display: grid; gap: 8px; }
+.value-bet-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid var(--surface-border);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.value-bet-card strong, .value-bet-card small { display: block; }
+.value-bet-card small { margin-top: 4px; color: var(--muted); font-size: 0.72rem; }
+.value-bet-price { font-weight: 800; }
+.value-bet-edge { color: var(--accent); font-size: 0.78rem; font-weight: 700; }
+.market-odds-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.market-odds-grid article { border: 1px solid var(--surface-border); border-radius: 10px; padding: 10px; }
+.market-odds-grid span, .market-odds-grid strong, .market-odds-grid small { display: block; }
+.market-odds-grid span, .market-odds-grid small { color: var(--muted); font-size: 0.72rem; }
+.market-odds-grid strong { margin: 4px 0; font-size: 1.15rem; }
+.prediction-value-bets { margin-top: 10px; color: var(--accent); font-size: 0.82rem; line-height: 1.5; }
 
 .performance-league { display: block; max-width: 320px; margin-bottom: 18px; }
 .performance-summary {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 10px;
   margin-bottom: 14px;
 }
@@ -329,7 +360,7 @@ button:disabled { opacity: 0.55; cursor: wait; }
 .table-scroll { overflow-x: auto; }
 .performance-table {
   width: 100%;
-  min-width: 760px;
+  min-width: 900px;
   border-collapse: collapse;
   text-align: left;
   font-size: 0.86rem;
@@ -353,7 +384,7 @@ button:disabled { opacity: 0.55; cursor: wait; }
 .performance-match-list { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
 .performance-match {
   display: grid;
-  grid-template-columns: minmax(150px, 1.2fr) repeat(3, minmax(120px, 1fr));
+  grid-template-columns: minmax(150px, 1.2fr) repeat(4, minmax(120px, 1fr));
   gap: 12px;
   border: 1px solid var(--surface-border);
   border-radius: 10px;
@@ -513,6 +544,9 @@ button:disabled { opacity: 0.55; cursor: wait; }
   .status { margin-top: -16px; }
   .home-links { grid-template-columns: 1fr; }
   .quick-view-matches { grid-template-columns: 1fr; }
+  .value-bet-card { grid-template-columns: minmax(0, 1fr) auto; }
+  .value-bet-edge { grid-column: 1 / -1; }
+  .market-odds-grid { grid-template-columns: 1fr; }
   .quick-view-probability { padding: 8px 5px; }
   .quick-view-probability span { font-size: 0.6rem; }
   .summary-grid { grid-template-columns: repeat(2, 1fr); }

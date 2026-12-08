@@ -143,6 +143,30 @@ class WalkForwardBacktestTests(unittest.TestCase):
         self.assertEqual(report.matches[0].actual_outcome, "H")
         self.assertGreaterEqual(report.matches[0].log_loss, 0)
         self.assertGreater(report.tuning_matches, 0)
+        self.assertTrue(all(week.bets == 0 and week.roi is None for week in report.weeks))
+
+    def test_backtest_reports_profitability_when_historical_odds_exist(self) -> None:
+        frame = make_season().data
+        frame["AvgH"] = 100.0
+        frame["AvgD"] = 100.0
+        frame["AvgA"] = 100.0
+        report = walk_forward_backtest(
+            FootballData(frame),
+            candidates=[
+                ModelParameters(
+                    lookback_matches=2,
+                    recency_half_life=3,
+                    prior_strength=4,
+                    home_edge=1.05,
+                )
+            ],
+            minimum_tuning_matches=2,
+        )
+
+        self.assertTrue(all(match.value_bet_outcome for match in report.matches))
+        self.assertTrue(all(match.profit_units is not None for match in report.matches))
+        self.assertEqual(sum(week.bets for week in report.weeks), len(report.matches))
+        self.assertTrue(all(week.roi is not None for week in report.weeks))
 
 
 if __name__ == "__main__":

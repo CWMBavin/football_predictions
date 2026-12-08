@@ -38,7 +38,7 @@
         <button class="home-feature" type="button" data-tab="quick-view">
           <span class="home-feature-index">01</span>
           <strong>Quick view</strong>
-          <span>See today’s and tomorrow’s fixtures with model probabilities.</span>
+          <span>Compare model probabilities with live prices and today’s value bets.</span>
         </button>
         <button class="home-feature" type="button" data-tab="predictions">
           <span class="home-feature-index">02</span>
@@ -122,6 +122,18 @@
         <article><p id="away-name">Away</p><strong id="away-win">-</strong><span id="away-odds"></span></article>
       </div>
 
+      <section class="market-odds-panel" aria-labelledby="market-odds-heading">
+        <div class="chart-heading">
+          <div>
+            <p class="chart-kicker">The Odds API · best available UK price</p>
+            <h3 id="market-odds-heading">Live bookmaker odds</h3>
+          </div>
+        </div>
+        <p id="market-odds-status" class="performance-note"></p>
+        <div id="market-odds-grid" class="market-odds-grid"></div>
+        <div id="prediction-value-bets" class="prediction-value-bets"></div>
+      </section>
+
       <div class="stats-grid">
         <article><p>Shots</p><strong id="shots">-</strong></article>
         <article><p>Shots on target</p><strong id="shots-target">-</strong></article>
@@ -144,6 +156,17 @@
           Outcome percentages are the model’s estimated home win, draw, and away win chances.
           Colour moves from red for lower chances to green for higher chances.
         </p>
+        <section class="value-bets-panel" aria-labelledby="value-bets-heading">
+          <div class="chart-heading">
+            <div>
+              <p class="chart-kicker">Positive expected return</p>
+              <h3 id="value-bets-heading">Today’s best value bets</h3>
+            </div>
+          </div>
+          <p id="value-bets-empty" class="empty-state compact-empty">No positive-value selections found for today.</p>
+          <div id="value-bets-content" class="value-bets-list hidden"></div>
+          <p id="quick-view-odds-status" class="performance-note">Live odds are loaded with today’s fixtures.</p>
+        </section>
         <div class="quick-view-legend" aria-label="Probability colour scale">
           <span>Lower chance</span>
           <i></i>
@@ -316,6 +339,7 @@
                     <th scope="col">Accuracy</th>
                     <th scope="col">Log loss</th>
                     <th scope="col">Goal error</th>
+                    <th scope="col">Value-bet ROI</th>
                     <th scope="col">Tuning history</th>
                   </tr>
                 </thead>
